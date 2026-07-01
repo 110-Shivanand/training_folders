@@ -6,7 +6,7 @@
 // ======================================
 
 
-// OBSERVER CLASS
+// OBSERVER 
 
 class Subscriber {
 
