@@ -1,0 +1,141 @@
+# Alertmanager configuration for pod failures, high CPU/memory, and downtime
+# Uses Slack webhooks and email (SMTP)
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: monitoring
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+      slack_api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+      smtp_smarthost: 'smtp.yourdomain.com:587'
+      smtp_from: 'alerts@gameops.internal'
+      smtp_auth_username: 'alerts@gameops.internal'
+      smtp_auth_password: 'SMTP_PASSWORD_HERE'
+      smtp_require_tls: true
+
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: 'default'
+      routes:
+        - matchers:
+            - severity="critical"
+          receiver: 'critical-alerts'
+        - matchers:
+            - severity="warning"
+          receiver: 'warning-alerts'
+
+    receivers:
+      - name: 'default'
+        slack_configs:
+          - channel: '#gameops-alerts'
+            text: '{{ range .Alerts }}{{ .Annotations.summary }}: {{ .Annotations.description }}{{ end }}'
+            send_resolved: true
+
+      - name: 'critical-alerts'
+        slack_configs:
+          - channel: '#gameops-critical'
+            title: ':red_circle: CRITICAL: {{ .CommonLabels.alertname }}'
+            text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+            send_resolved: true
+        email_configs:
+          - to: 'ops-team@yourdomain.com'
+            subject: '[CRITICAL] {{ .CommonLabels.alertname }}'
+            body: |
+              Alert: {{ .CommonLabels.alertname }}
+              Namespace: {{ .CommonLabels.namespace }}
+              {{ range .Alerts }}{{ .Annotations.description }}{{ end }}
+
+      - name: 'warning-alerts'
+        slack_configs:
+          - channel: '#gameops-alerts'
+            title: ':warning: WARNING: {{ .CommonLabels.alertname }}'
+            text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+            send_resolved: true
+
+---
+# PrometheusRule for pod/CPU/memory/downtime alerts
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gameops-alerts
+  namespace: gameops
+  labels:
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+    - name: gameops.pod-health
+      interval: 30s
+      rules:
+        - alert: PodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{namespace="gameops"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod {{ $labels.pod }} is crash looping"
+            description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has restarted {{ $value }} times in 15m."
+
+        - alert: PodNotReady
+          expr: kube_pod_status_ready{namespace="gameops", condition="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod {{ $labels.pod }} not ready"
+            description: "Pod {{ $labels.pod }} has been in not-ready state for 5 minutes."
+
+    - name: gameops.resource-usage
+      interval: 60s
+      rules:
+        - alert: HighCPUUsage
+          expr: |
+            (sum(rate(container_cpu_usage_seconds_total{namespace="gameops"}[5m])) by (pod)
+            / sum(kube_pod_container_resource_limits{resource="cpu", namespace="gameops"}) by (pod)) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage in pod {{ $labels.pod }}"
+            description: "CPU usage exceeds 85% for 10 minutes."
+
+        - alert: HighMemoryUsage
+          expr: |
+            (container_memory_working_set_bytes{namespace="gameops"}
+            / kube_pod_container_resource_limits{resource="memory", namespace="gameops"}) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory in pod {{ $labels.pod }}"
+            description: "Memory usage exceeds 85% for 10 minutes."
+
+    - name: gameops.application-health
+      interval: 30s
+      rules:
+        - alert: BackendDown
+          expr: up{job="gameops-backend"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Game Ops backend is down"
+            description: "The backend service has been unreachable for 2 minutes."
+
+        - alert: HighErrorRate
+          expr: |
+            rate(http_requests_total{namespace="gameops", status=~"5.."}[5m])
+            / rate(http_requests_total{namespace="gameops"}[5m]) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High error rate on Game Ops backend"
+            description: "Error rate > 5% for 5 minutes."

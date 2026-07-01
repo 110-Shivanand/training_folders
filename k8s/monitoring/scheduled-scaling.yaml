@@ -1,0 +1,43 @@
+# Scheduled Scaling via KEDA CronJob Scaled Objects
+# Requires KEDA installed: https://keda.sh/docs/latest/deploy/
+#
+# Strategy:
+#   Weekdays (Mon-Fri):    min=2,  max=8  (normal traffic)
+#   Weekend peak events:   min=6,  max=20 (tournament days)
+#   Off-peak (2am-6am):    min=1,  max=4  (cost saving)
+
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: gameops-backend-scheduled
+  namespace: gameops
+spec:
+  scaleTargetRef:
+    name: gameops-backend
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  triggers:
+    # Peak gaming window: weekdays 5pm-midnight
+    - type: cron
+      metadata:
+        timezone: "America/New_York"
+        start: "0 17 * * 1-5"    # Mon-Fri 5pm
+        end:   "0 0  * * 2-6"    # Mon-Fri midnight
+        desiredReplicas: "8"
+
+    # Weekend tournament window: Sat-Sun all day
+    - type: cron
+      metadata:
+        timezone: "America/New_York"
+        start: "0 10 * * 6-7"   # Sat-Sun 10am
+        end:   "0 22 * * 6-7"   # Sat-Sun 10pm
+        desiredReplicas: "15"
+
+    # Off-peak: every day 2am-6am
+    - type: cron
+      metadata:
+        timezone: "America/New_York"
+        start: "0 2 * * *"
+        end:   "0 6 * * *"
+        desiredReplicas: "1"

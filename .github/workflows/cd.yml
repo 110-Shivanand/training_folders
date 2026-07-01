@@ -1,0 +1,85 @@
+name: CD — GitOps Deployment
+
+on:
+  workflow_run:
+    workflows: ["CI — Lint, Test, Build & Push"]
+    types: [completed]
+    branches: [main]
+
+env:
+  GITOPS_REPO: ${{ github.repository_owner }}/gameops-gitops
+  BACKEND_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/gameops-backend
+  FRONTEND_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/gameops-frontend
+
+jobs:
+  update-gitops:
+    name: Update GitOps Manifests
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout application repo
+        uses: actions/checkout@v4
+
+      - name: Get image SHA tag
+        id: image-tag
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | head -c 8)
+          echo "tag=sha-${SHORT_SHA}" >> $GITHUB_OUTPUT
+          echo "Image tag: sha-${SHORT_SHA}"
+
+      - name: Checkout GitOps repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops-repo
+
+      - name: Install kustomize
+        run: |
+          curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          sudo mv kustomize /usr/local/bin/
+
+      - name: Update image tags in GitOps repo
+        working-directory: gitops-repo/k8s/overlays/prod
+        run: |
+          kustomize edit set image \
+            ${{ env.BACKEND_IMAGE }}=${{ env.BACKEND_IMAGE }}:${{ steps.image-tag.outputs.tag }}
+          kustomize edit set image \
+            ${{ env.FRONTEND_IMAGE }}=${{ env.FRONTEND_IMAGE }}:${{ steps.image-tag.outputs.tag }}
+          cat kustomization.yaml
+
+      - name: Commit and push to GitOps repo
+        working-directory: gitops-repo
+        run: |
+          git config user.email "ci-bot@gameops.internal"
+          git config user.name "GameOps CI Bot"
+          git add k8s/overlays/prod/kustomization.yaml
+          git diff --staged --quiet || git commit \
+            -m "chore(deploy): update images to ${{ steps.image-tag.outputs.tag }} [skip ci]
+
+            Backend: ${{ env.BACKEND_IMAGE }}:${{ steps.image-tag.outputs.tag }}
+            Frontend: ${{ env.FRONTEND_IMAGE }}:${{ steps.image-tag.outputs.tag }}
+            Triggered by commit: ${{ github.sha }}"
+          git push
+
+      - name: Notify Slack on deploy
+        if: always()
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          STATUS="${{ job.status }}"
+          COLOR=$([[ "$STATUS" == "success" ]] && echo "good" || echo "danger")
+          PAYLOAD=$(cat <<JSON
+          {
+            "attachments": [{
+              "color": "${COLOR}",
+              "title": "GameOps Deploy: ${STATUS}",
+              "text": "Image tag \`${{ steps.image-tag.outputs.tag }}\` pushed to GitOps repo.\nCommit: ${{ github.sha }}\nBy: ${{ github.actor }}"
+            }]
+          }
+          JSON
+          )
+          if [ -n "$SLACK_WEBHOOK" ]; then
+            curl -s -X POST -H 'Content-type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK"
+          fi

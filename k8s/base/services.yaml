@@ -1,0 +1,37 @@
+---
+# Backend ClusterIP service
+apiVersion: v1
+kind: Service
+metadata:
+  name: gameops-backend-svc
+  namespace: gameops
+  labels:
+    app: gameops-backend
+spec:
+  selector:
+    app: gameops-backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP
+  type: ClusterIP
+
+---
+# Frontend ClusterIP service
+apiVersion: v1
+kind: Service
+metadata:
+  name: gameops-frontend-svc
+  namespace: gameops
+  labels:
+    app: gameops-frontend
+spec:
+  selector:
+    app: gameops-frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+  type: ClusterIP

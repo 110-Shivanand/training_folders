@@ -1,0 +1,70 @@
+# ArgoCD Application manifest
+# Apply to the cluster running ArgoCD:
+#   kubectl apply -f argocd-app.yaml -n argocd
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: game-ops-system
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # cascade delete on app removal
+spec:
+  project: default
+
+  # Source: the GitOps deployment repository
+  source:
+    repoURL: https://github.com/YOUR_ORG/gameops-gitops.git
+    targetRevision: HEAD
+    path: k8s/overlays/prod     # Kustomize overlay for production
+
+  # Destination: the EKS cluster + namespace
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gameops
+
+  syncPolicy:
+    automated:
+      prune: true           # remove resources deleted from Git
+      selfHeal: true        # revert manual cluster changes
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  # Health checks for custom resource types
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas   # HPA manages replicas; ignore drift
+
+---
+# ArgoCD Project definition (optional — scopes what repos/clusters are allowed)
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: gameops-project
+  namespace: argocd
+spec:
+  description: "Game Ops System deployment project"
+  sourceRepos:
+    - "https://github.com/YOUR_ORG/gameops-gitops.git"
+  destinations:
+    - namespace: gameops
+      server: https://kubernetes.default.svc
+    - namespace: monitoring
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

@@ -1,0 +1,40 @@
+/* Game Ops System — Global Styles */
+
+:root {
+  --gos-bg: #f4f6fb;
+  --gos-card-radius: 0.75rem;
+}
+
+body {
+  background-color: var(--gos-bg);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+.app-wrapper {
+  min-height: 100vh;
+}
+
+.card {
+  border-radius: var(--gos-card-radius);
+}
+
+.navbar-brand {
+  font-size: 1.2rem;
+  letter-spacing: -0.3px;
+}
+
+.table > :not(caption) > * > * {
+  padding: 0.75rem 1rem;
+}
+
+/* Smooth hover on table rows */
+.table-hover tbody tr:hover {
+  background-color: rgba(13, 110, 253, 0.04);
+}
+
+/* Sticky navbar */
+.navbar {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+}
